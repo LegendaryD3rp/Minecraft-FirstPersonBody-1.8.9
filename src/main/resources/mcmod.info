@@ -1,0 +1,14 @@
+[{
+  "modid": "firstpersonbody",
+  "name": "First Person Body",
+  "description": "在第一人称下看到自己的身体和腿部",
+  "version": "${version}",
+  "mcversion": "${mcversion}",
+  "url": "",
+  "updateUrl": "",
+  "authors": ["YourName"],
+  "credits": "",
+  "logoFile": "",
+  "screenshots": [],
+  "dependencies": []
+}]
