@@ -163,8 +163,15 @@ public class FirstPersonRenderer {
             mc.getRenderManager().renderEntitySimple(player, pt);
             RenderHelper.disableStandardItemLighting();
 
-            // 防御性恢复 GL 状态：确保不泄漏到后续 HUD 渲染
+            // 防御性恢复 GL 状态：确保不泄漏到后续渲染（背包、HUD 等）
+            // 注意顺序：先禁用临时开的，再启用被临时关的
             GlStateManager.disableAlpha();
+            GlStateManager.disableBlend();
+            GlStateManager.enableDepth();
+            GlStateManager.depthMask(true);
+            GlStateManager.enableCull();
+            GlStateManager.enableTexture2D();
+            GlStateManager.disableLighting();
             GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
 
             GlStateManager.popMatrix();
