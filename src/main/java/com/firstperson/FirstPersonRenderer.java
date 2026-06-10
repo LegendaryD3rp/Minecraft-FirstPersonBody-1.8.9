@@ -15,6 +15,7 @@ import net.minecraft.util.MathHelper;
 
 import net.minecraft.client.renderer.RenderHelper;
 import net.minecraft.client.renderer.OpenGlHelper;
+import org.lwjgl.opengl.GL11;
 
 @SideOnly(Side.CLIENT)
 public class FirstPersonRenderer {
@@ -40,6 +41,8 @@ public class FirstPersonRenderer {
         if (player.isRiding() && !FirstPersonMod.config.renderWhenRiding) return;
         if (player.isPlayerSleeping() && !FirstPersonMod.config.renderWhenSleeping) return;
         if (player.isSneaking() && !FirstPersonMod.config.renderWhenSneaking) return;
+        // 背包/GUI 打开时跳过渲染，避免 renderEntitySimple 泄漏 GL 状态或修改模型状态
+        if (mc.currentScreen != null) return;
 
         // ── 防御性重置 GL 状态：确保任何上帧泄漏的状态都被清除 ──
         GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
@@ -166,12 +169,18 @@ public class FirstPersonRenderer {
             // 防御性恢复 GL 状态：确保不泄漏到后续渲染（背包、HUD 等）
             // 注意顺序：先禁用临时开的，再启用被临时关的
             GlStateManager.disableAlpha();
+            GlStateManager.alphaFunc(516, 0.1F);
             GlStateManager.disableBlend();
+            GlStateManager.blendFunc(770, 771);
             GlStateManager.enableDepth();
+            GlStateManager.depthFunc(515);
             GlStateManager.depthMask(true);
             GlStateManager.enableCull();
             GlStateManager.enableTexture2D();
             GlStateManager.disableLighting();
+            GlStateManager.disableRescaleNormal();
+            GlStateManager.disableColorMaterial();
+            GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_FILL);
             GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
 
             GlStateManager.popMatrix();
