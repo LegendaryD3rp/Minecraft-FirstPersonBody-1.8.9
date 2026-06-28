@@ -36,7 +36,8 @@ public class FirstPersonConfig {
     public boolean renderWhenSneaking = true;
     public boolean renderWhenRiding = false;
     public boolean renderWhenSleeping = false;
-    public boolean showHeldItem = false;
+    public boolean showHeldItem = false;          // (暂未使用)
+    public boolean hideFirstPersonItem = false;   // 隐藏原版第一人称手持物品（保留手臂显示）
     public boolean showCape = true;
     public boolean showHelmet = true;
     public boolean showArmor = true;
@@ -73,6 +74,7 @@ public class FirstPersonConfig {
         renderWhenRiding = config.getBoolean("renderWhenRiding", cat, false, "骑乘时显示身体");
         renderWhenSleeping = config.getBoolean("renderWhenSleeping", cat, false, "睡觉时显示身体");
         showCape = config.getBoolean("showCape", cat, true, "显示披风");
+        hideFirstPersonItem = config.getBoolean("hideFirstPersonItem", cat, false, "隐藏原版第一人称手持物品（保留手臂）");
         showHelmet = config.getBoolean("showHelmet", cat, true, "显示头盔（隐藏自定义/附魔头盔不遮挡视线）");
         showArmor = config.getBoolean("showArmor", cat, true, "显示全身护甲（关闭后头盔/胸甲/护腿/靴子均不渲染）");
         renderVanillaRightArm = config.getBoolean("renderVanillaRightArm", cat, true,

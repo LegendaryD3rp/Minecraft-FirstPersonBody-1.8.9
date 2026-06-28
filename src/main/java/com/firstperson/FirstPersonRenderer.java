@@ -12,15 +12,43 @@ import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
 import net.minecraft.util.MathHelper;
+import net.minecraftforge.fml.common.gameevent.TickEvent;
 
 import net.minecraft.client.renderer.RenderHelper;
 import net.minecraft.client.renderer.OpenGlHelper;
-import org.lwjgl.opengl.GL11;
 
 @SideOnly(Side.CLIENT)
 public class FirstPersonRenderer {
 
     private static final Minecraft mc = Minecraft.getMinecraft();
+
+    // ── 手持物临时清空/恢复状态 ──
+    // renderItemInFirstPerson 在 RenderHandEvent 之前执行，
+    // 所以不能在 onRenderHand 里拦截，必须提前在帧开始时清空。
+    private boolean needItemRestore = false;
+    private ItemStack savedItemStack = null;
+    private int savedItemSlot = -1;
+
+    /** 帧开始时：如需隐藏原版第一人称手持物，提前清空 */
+    @SubscribeEvent
+    public void onRenderTick(TickEvent.RenderTickEvent event) {
+        if (event.phase != TickEvent.Phase.START) return;
+        if (!FirstPersonMod.config.enabled) return;
+        if (mc.thePlayer == null || needItemRestore) return;
+
+        boolean needHide = !FirstPersonMod.config.renderVanillaRightArm
+                        || FirstPersonMod.config.hideFirstPersonItem;
+        if (!needHide) return;
+
+        ItemStack held = mc.thePlayer.getHeldItem();
+        if (held != null) {
+            savedItemStack = held;
+            savedItemSlot = mc.thePlayer.inventory.currentItem;
+            // 直接赋 null，不走 setCurrentItemOrArmor（避免触发 Forge LivingEquipmentChangeEvent 及连锁反应）
+            mc.thePlayer.inventory.mainInventory[savedItemSlot] = null;
+            needItemRestore = true;
+        }
+    }
 
     /** 取消原版第一人称右手臂渲染（当配置关闭时） */
     @SubscribeEvent
@@ -31,8 +59,12 @@ public class FirstPersonRenderer {
         }
     }
 
+    /** 恢复手持物 + 渲染身体 */
     @SubscribeEvent
     public void onRenderWorldLast(RenderWorldLastEvent event) {
+        // ── 优先恢复手持物（早于身体渲染，这样 LayerHeldItem 能看到）──
+        tryRestoreHeldItem();
+
         if (mc.gameSettings.thirdPersonView != 0) return;
         if (!FirstPersonMod.config.enabled) return;
 
@@ -41,10 +73,8 @@ public class FirstPersonRenderer {
         if (player.isRiding() && !FirstPersonMod.config.renderWhenRiding) return;
         if (player.isPlayerSleeping() && !FirstPersonMod.config.renderWhenSleeping) return;
         if (player.isSneaking() && !FirstPersonMod.config.renderWhenSneaking) return;
-        // 背包/GUI 打开时跳过渲染，避免 renderEntitySimple 泄漏 GL 状态或修改模型状态
-        if (mc.currentScreen != null) return;
 
-        // ── 防御性重置 GL 状态：确保任何上帧泄漏的状态都被清除 ──
+        // ── 防御性重置 GL 状态 ──
         GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
         GlStateManager.disableBlend();
         GlStateManager.enableTexture2D();
@@ -58,7 +88,7 @@ public class FirstPersonRenderer {
         RenderPlayer renderer = (RenderPlayer) raw;
         ModelPlayer model = renderer.getMainModel();
 
-        // ── 记录并设置各部件显隐（含外层二层皮肤） ──
+        // ── 记录并设置各部件显隐 ──
         boolean h1 = model.bipedHead.isHidden;
         boolean h2 = model.bipedHeadwear.isHidden;
         boolean b = model.bipedBody.isHidden;
@@ -89,17 +119,17 @@ public class FirstPersonRenderer {
         ItemStack savedHeld = null;
         if (!FirstPersonMod.config.showRightArm) {
             savedHeld = player.getHeldItem();
-            player.setCurrentItemOrArmor(0, null);
+            player.inventory.mainInventory[player.inventory.currentItem] = null;
         }
 
-        // ── showHelmet：临时清空头盔（阻止 LayerArmor 渲染头盔） ──
+        // ── showHelmet ──
         ItemStack savedHelmet = null;
         if (!FirstPersonMod.config.showHelmet && FirstPersonMod.config.showArmor) {
             savedHelmet = player.inventory.armorInventory[3];
             player.setCurrentItemOrArmor(4, null);
         }
 
-        // ── showArmor：临时清空全部护甲（头盔/胸甲/护腿/靴子） ──
+        // ── showArmor ──
         ItemStack[] savedArmor = null;
         if (!FirstPersonMod.config.showArmor) {
             savedArmor = new ItemStack[4];
@@ -109,7 +139,7 @@ public class FirstPersonRenderer {
             }
         }
 
-        // ── showCape：临时隐藏披风模型部件 ──
+        // ── showCape ──
         net.minecraft.client.model.ModelRenderer savedCape = null;
         if (!FirstPersonMod.config.showCape) {
             try {
@@ -120,13 +150,10 @@ public class FirstPersonRenderer {
                 net.minecraftforge.fml.relauncher.ReflectionHelper
                     .setPrivateValue(net.minecraft.client.model.ModelPlayer.class,
                         model, dummy, "bipedCape");
-            } catch (Exception e) {
-                // 反射失败就跳过
-            }
+            } catch (Exception e) { }
         }
 
         try {
-            // ── 位置参数：根据状态选择 ──
             boolean sneaking = player.isSneaking();
             boolean riding = player.isRiding();
             double yOff, zOff;
@@ -146,53 +173,38 @@ public class FirstPersonRenderer {
             }
 
             float yaw = player.prevRotationYaw + (player.rotationYaw - player.prevRotationYaw) * pt;
-
             double yawRad = Math.toRadians(180.0F - yaw);
             double worldX = MathHelper.sin((float) yawRad) * zOff;
             double worldZ = MathHelper.cos((float) yawRad) * zOff;
-            double worldY = yOff;
 
             GlStateManager.pushMatrix();
-            GlStateManager.translate(worldX, worldY, worldZ);
+            GlStateManager.translate(worldX, yOff, worldZ);
             GlStateManager.scale(scale, scale, scale);
 
-            // ── 渲染玩家身体 ──
-            // 使用 renderEntitySimple（走完整管线），保证多人模式下身体正常渲染。
-            // renderEntitySimple 内部会设光照贴图 + 颜色为 (1,1,1,1)，
-            // 我们只补一个 enableAlpha 确保 alpha 测试正确 + 方向光补偿亮度。
             GlStateManager.enableAlpha();
             GlStateManager.alphaFunc(516, 0.1F);
             RenderHelper.enableStandardItemLighting();
             mc.getRenderManager().renderEntitySimple(player, pt);
             RenderHelper.disableStandardItemLighting();
 
-            // 防御性恢复 GL 状态：确保不泄漏到后续渲染（背包、HUD 等）
-            // 注意顺序：先禁用临时开的，再启用被临时关的
+            // 防御性恢复 GL 状态
             GlStateManager.disableAlpha();
-            GlStateManager.alphaFunc(516, 0.1F);
             GlStateManager.disableBlend();
-            GlStateManager.blendFunc(770, 771);
             GlStateManager.enableDepth();
-            GlStateManager.depthFunc(515);
             GlStateManager.depthMask(true);
             GlStateManager.enableCull();
             GlStateManager.enableTexture2D();
             GlStateManager.disableLighting();
-            GlStateManager.disableRescaleNormal();
-            GlStateManager.disableColorMaterial();
-            GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_FILL);
             GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
 
             GlStateManager.popMatrix();
         } finally {
             if (savedHeld != null) {
-                player.setCurrentItemOrArmor(0, savedHeld);
+                player.inventory.mainInventory[player.inventory.currentItem] = savedHeld;
             }
-
             if (savedHelmet != null) {
                 player.setCurrentItemOrArmor(4, savedHelmet);
             }
-
             if (savedArmor != null) {
                 for (int i = 0; i < 4; i++) {
                     if (savedArmor[i] != null) {
@@ -200,8 +212,6 @@ public class FirstPersonRenderer {
                     }
                 }
             }
-
-            // 恢复披风模型部件
             if (savedCape != null) {
                 try {
                     net.minecraftforge.fml.relauncher.ReflectionHelper
@@ -222,6 +232,23 @@ public class FirstPersonRenderer {
             model.bipedRightLegwear.isHidden = rlw_;
             model.bipedLeftLeg.isHidden = ll;
             model.bipedLeftLegwear.isHidden = llw_;
-        }  // end finally
-    }  // end method
+        }
+    }
+
+    /** 尝试恢复手持物（线程安全地检查） */
+    private void tryRestoreHeldItem() {
+        if (!needItemRestore) return;
+        if (mc.thePlayer == null || savedItemStack == null) {
+            needItemRestore = false;
+            savedItemStack = null;
+            return;
+        }
+        if (mc.thePlayer.inventory.currentItem == savedItemSlot) {
+            // 直接赋值，不走 setCurrentItemOrArmor（避免触发 Forge 事件）
+            mc.thePlayer.inventory.mainInventory[savedItemSlot] = savedItemStack;
+        }
+        needItemRestore = false;
+        savedItemStack = null;
+        savedItemSlot = -1;
+    }
 }
